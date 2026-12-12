@@ -7,12 +7,12 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src https://reportes.operanest.com; form-action 'none'; base-uri 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="b2-api" content="https://reportes.operanest.com/">
-<title>Innovatek · Inteligencia Comercial</title>
-<link rel="stylesheet" href="v3.css">
+<title>Innovatek · Centro de decisiones comerciales</title>
+<link rel="stylesheet" href="v4.css">
 </head>
 <body>
 <section id="login" class="login hidden" aria-labelledby="lt">
-  <div class="brand"><b>INNOVATEK</b><span>Inteligencia Comercial</span></div>
+  <div class="brand"><b>INNOVATEK</b><span>Centro de decisiones comerciales</span></div>
   <h1 id="lt">Acceso privado</h1>
   <form id="loginForm">
     <label>Usuario<input id="u" autocomplete="username" required></label>
@@ -25,80 +25,51 @@
 <div id="app" class="hidden">
 <header class="top">
   <div class="bar">
-    <div class="brand"><b>INNOVATEK</b><span>Inteligencia Comercial</span></div>
-    <div class="who"><span id="who"></span><a id="adminLink" class="hidden" href="admin">Configuración</a><button id="logout" class="link">Salir</button></div>
+    <div class="brand"><b>INNOVATEK</b><span>Centro de decisiones comerciales</span></div>
+    <div class="who"><span id="who"></span>
+      <div class="menu hidden" id="cfgMenu"><button class="link" id="cfgBtn" aria-haspopup="true" aria-expanded="false">Configuración ▾</button>
+        <div class="pop hidden" id="cfgPop" role="menu"><button role="menuitem" id="goGoals">Metas comerciales</button></div></div>
+      <button id="logout" class="link">Salir</button></div>
   </div>
-  <div class="ctrl">
-    <div class="chips" id="chips" role="tablist" aria-label="Periodo"></div>
-    <label class="psel">Periodo<select id="presetSel"></select></label>
-    <div class="custom hidden" id="custom">
-      <label>Desde<input type="date" id="from"></label><label>Hasta<input type="date" id="to"></label><button id="apply">Aplicar</button>
+  <div class="filters" id="filters">
+    <div class="quick" id="quick" role="group" aria-label="Periodo"></div>
+    <div class="more"><button class="chip" id="moreBtn" aria-haspopup="true" aria-expanded="false">Más periodos ▾</button>
+      <div class="pop hidden" id="morePop" role="menu"></div></div>
+    <div class="perwrap mob"><button class="chip" id="perBtn" aria-haspopup="true" aria-expanded="false">Periodo: <b id="perLbl"></b> ▾</button>
+      <div class="pop hidden" id="perPop" role="menu"></div></div>
+    <button class="chip mob" id="fltBtn" aria-expanded="false">Filtros <span id="fltCount"></span></button>
+    <div class="sec" id="secFilters">
+      <label>Asesor<select id="fAdv"></select></label>
+      <label>Categoría<select id="fCat"></select></label>
+      <label>Canal<select id="fCh"></select></label>
+      <label>Tienda<select id="fStore"></select></label>
+      <label>Tipo de compra<select id="fTipo"></select></label>
+      <label class="chk"><input type="checkbox" id="fCmp" checked> Comparar con periodo anterior</label>
+      <button class="link" id="clear">Limpiar filtros</button>
     </div>
-    <div class="right">
-      <label class="sel">Asesor<select id="adv"></select></label>
-      <a id="csv" class="btn ghost" href="#">Exportar</a>
-    </div>
+    <div class="custom hidden" id="custom"><label>Desde<input type="date" id="from"></label><label>Hasta<input type="date" id="to"></label><button id="apply">Aplicar</button></div>
   </div>
-  <p class="period" id="period"></p>
-  <nav class="tabs" aria-label="Secciones">
-    <a href="#resumen">Resumen</a><a href="#ventas">Ventas</a><a href="#leads">Leads y demanda</a><a href="#asesores">Asesores</a><a href="#atencion">Atención</a>
+  <div class="ctx"><p id="period"></p><div id="active" class="active"></div></div>
+  <nav class="tabs" aria-label="Secciones" id="tabs">
+    <button data-t="resumen" aria-current="page">Resumen ejecutivo</button>
+    <button data-t="ventas">Ventas y conversión</button>
+    <button data-t="leads">Leads y demanda</button>
+    <button data-t="equipo">Equipo comercial</button>
+    <button data-t="gestion">Gestión y seguimiento</button>
   </nav>
 </header>
 
-<main>
-  <p id="covNote" class="note hidden"></p>
-
-  <section id="resumen" class="sec">
-    <h2>Resumen ejecutivo</h2>
-    <div class="cards" id="cards"></div>
-    <div class="grid2">
-      <div class="panel"><h3>Tendencia <small id="trendUnit"></small></h3><div id="trend" class="chart"></div><div class="legend" id="trendLegend"></div></div>
-      <div class="panel"><h3>Quién necesita apoyo</h3><ol id="support" class="support"></ol><p class="hint">Ordenado por índice de ejecución promedio (B1). El índice mide ejecución comercial, no probabilidad de cierre.</p></div>
-    </div>
-  </section>
-
-  <section id="ventas" class="sec">
-    <h2>Rendimiento de ventas</h2>
-    <div class="cards three" id="salesCards"></div>
-    <div class="grid2">
-      <div class="panel"><h3>Ventas verificadas por <span id="salesUnit">día</span></h3><div id="salesChart" class="chart"></div></div>
-      <div class="panel"><h3>Avance por asesor</h3><div id="salesAdv"></div><p class="hint" id="salesGoalHint"></p></div>
-    </div>
-    <div id="salesNotes"></div>
-    <details class="panel" id="pendBox"><summary>Ventas pendientes de conciliación <span id="pendCount" class="badge"></span></summary><div id="pend"></div>
-      <p class="hint">Verificada = primera entrada del lead a Ganado en el periodo, registrada por el mismo asesor que hoy es responsable. Pendiente = re-entrada del mismo lead o venta registrada por otro usuario y luego reasignada. El conteo técnico de B1 se muestra aparte y no se modifica.</p></details>
-  </section>
-
-  <section id="leads" class="sec">
-    <h2>Leads y demanda</h2>
-    <div class="cards three" id="leadCards"></div>
-    <div class="grid2">
-      <div class="panel"><h3>¿Qué buscan los clientes?</h3><div id="cats"></div><p class="hint" id="catNote"></p></div>
-      <div class="panel"><h3>Canal de entrada</h3><div id="channels"></div><h3 class="mt">Tienda de preferencia</h3><div id="stores"></div><h3 class="mt">Tipo de compra</h3><div id="tipo"></div></div>
-    </div>
-    <div class="panel"><h3>Leads recibidos por asesor responsable</h3><div id="leadsAdv"></div><p class="hint">Responsable actual en Kommo. Un lead es único por su ID de Kommo; las conversaciones cuentan hilos de chat; las reaperturas son leads que volvieron de Ganado/Perdido a una etapa abierta. Duplicados por contacto: no disponibles (cada lead de chat crea su propio contacto en Kommo).</p></div>
-  </section>
-
-  <section id="asesores" class="sec">
-    <h2>Productividad de asesores</h2>
-    <div class="panel"><h3>Metas oficiales vigentes</h3><div id="goalsBox"></div><p class="hint">Metas diarias por asesor. En periodos largos se suman solo los días laborables (lunes a sábado, sin feriados) en que el asesor estuvo activo. Las cifras con decimales son el ritmo esperado al corte.</p></div>
-    <p class="hint">Toca un asesor para ver sus 7 KPI frente a la meta del periodo.</p>
-    <div id="advTable"></div>
-  </section>
-
-  <section id="atencion" class="sec">
-    <h2>Atención y seguimiento</h2>
-    <p class="hint">Situación actual (no depende del periodo filtrado).</p>
-    <div class="cards three" id="attCards"></div>
-    <div id="portfolio"></div>
-    <div class="panel"><h3>Casos confirmados por auditoría <span id="audCount" class="badge"></span></h3><div id="audit"></div><p class="hint">Verificados caso por caso en Kommo. Se mantienen visibles aunque la detección automática ya no los marque, hasta que se cierren en la auditoría.</p></div>
-    <details class="panel"><summary>Casos para revisar <span id="incCount" class="badge"></span></summary><div id="incidents"></div></details>
-    <p class="hint">Tareas vencidas, visitas sin confirmar y comprobantes: pendientes de conexión con las tareas de Kommo (fuente identificada; requiere aprobación).</p>
-  </section>
+<main id="main">
+  <section id="t-resumen" class="tab"></section>
+  <section id="t-ventas" class="tab hidden"></section>
+  <section id="t-leads" class="tab hidden"></section>
+  <section id="t-equipo" class="tab hidden"></section>
+  <section id="t-gestion" class="tab hidden"></section>
+  <section id="t-config" class="tab hidden"></section>
 </main>
-<footer class="foot"><span id="foot"></span><button id="methodBtn" class="link">Metodología</button></footer>
-<dialog id="method"><h3>Metodología y fuentes</h3><div id="methodBody"></div><button id="methodClose">Cerrar</button></dialog>
+<aside id="drawer" class="drawer hidden" aria-modal="true" role="dialog" aria-labelledby="dwT"><div class="dw"><div class="dwh"><h2 id="dwT"></h2><button class="link" id="dwX">Cerrar ✕</button></div><div id="dwB"></div></div></aside>
+<footer class="foot" id="foot"></footer>
 </div>
-<script src="v3.js"></script>
+<script src="v4.js"></script>
 </body>
 </html>
