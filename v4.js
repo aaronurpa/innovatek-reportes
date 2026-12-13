@@ -21,7 +21,7 @@
   const MORE = [['semana', 'Esta semana'], ['semana_pasada', 'Semana pasada'], ['mes_anterior', 'Mes anterior'], ['3m', 'Últimos 3 meses'], ['6m', 'Últimos 6 meses'], ['anio', 'Este año'], ['anio_anterior', 'Año anterior'], ['dia', 'Fecha específica…'], ['custom', 'Personalizado…']];
   const LBL = Object.fromEntries([...QUICK, ...MORE]);
   const DEF = { preset: 'mes', from: '', to: '', adv: '', cat: '', ch: '', store: '', tipo: '', cmp: true };
-  let S = Object.assign({}, DEF), TAB = 'resumen', LAST = 'resumen', ME = null, A = null, V3 = null, DATA = null, GRAN = null, SORT = ['leads', -1], AUDDIM = 'audit';
+  let SL = null, PR = null, GX = {}, SSORT = ['date', 'desc'], S = Object.assign({}, DEF), TAB = 'resumen', LAST = 'resumen', ME = null, A = null, V3 = null, DATA = null, GRAN = null, SORT = ['leads', -1], AUDDIM = 'audit';
   const COL = { a: 'var(--acc)', b: 'var(--c2)', c: 'var(--c3)', ok: 'var(--ok)', bad: 'var(--bad)' };
   const CHN = { waba: 'WhatsApp', instagram_business: 'Instagram', facebook: 'Facebook', tiktok_kommo: 'TikTok', sin_canal: 'Sin mensaje entrante' };
 
@@ -32,6 +32,10 @@
     ME = r.body; $('#login').classList.add('hidden'); $('#app').classList.remove('hidden'); $('#who').textContent = ME.user;
     $('#cfgMenu').classList.toggle('hidden', ME.role !== 'admin');
     try { const s = JSON.parse(ss.get('b4s') || 'null'); if (s) S = Object.assign(S, s); const t = ss.get('b4t'); if (t && t !== 'config') TAB = t; } catch (e) { /* */ }
+    const h = (location.hash || '').slice(1);   // acceso desde el Inicio V5: v4.html#ventas|leads|equipo|gestion|config
+    if (['ventas', 'leads', 'equipo', 'gestion'].includes(h)) TAB = h; else if (h === 'config' && ME.role === 'admin') TAB = 'config';
+    if (TAB === 'resumen' && !document.querySelector('#tabs [data-t="resumen"]')) TAB = 'ventas';
+    if (!document.querySelector('#tabs [data-t="resumen"]')) LAST = TAB === 'config' ? 'ventas' : TAB;
     buildFilters(); show(TAB); await load();
   }
   $('#loginForm').addEventListener('submit', async (e) => {
@@ -97,7 +101,10 @@
   function qs3() { const q = new URLSearchParams(); if (S.preset === 'custom') { q.set('from', S.from); q.set('to', S.to); } else if (S.preset === '7d') { const t = new Date(); const f = new Date(t - 6 * 864e5); const iso = (d) => d.toLocaleDateString('en-CA', { timeZone: 'America/Panama' }); q.set('from', iso(f)); q.set('to', iso(t)); } else q.set('preset', S.preset); if (S.adv) q.set('advisor', S.adv); return q.toString(); }
 
   // ---------- navegación
-  $('#tabs').addEventListener('click', (e) => { const b = e.target.closest('button[data-t]'); if (b) show(b.dataset.t); });
+  $('#tabs').addEventListener('click', (e) => {
+    if (e.target.closest('button[data-home]')) { const ok = ['hoy', '7d', 'mes', 'mes_anterior', 'anio']; location.href = './#inicio?p=' + (ok.includes(S.preset) ? S.preset : 'mes') + (S.adv ? '&a=' + S.adv : ''); return; }
+    const b = e.target.closest('button[data-t]'); if (b) show(b.dataset.t);
+  });
   function show(t) {
     if (t !== 'config') LAST = t;
     TAB = t; ss.set('b4t', t);
@@ -111,9 +118,11 @@
   async function load() {
     buildFilters();
     document.querySelectorAll('.tab:not(.hidden)').forEach((s) => { if (!s.firstChild) s.replaceChildren(el('div', { class: 'skel' })); });
-    const [a, b, c] = await Promise.all([api('api/v4/analysis?' + qs()), api('api/v3/summary?' + qs3()), DATA ? Promise.resolve({ status: 200, body: DATA }) : api('api/data')]);
+    const [a, b, c, d, e] = await Promise.all([api('api/v4/analysis?' + qs()), api('api/v3/summary?' + qs3()), DATA ? Promise.resolve({ status: 200, body: DATA }) : api('api/data'),
+      api('api/v4/sales?' + qs({ size: 1 })), PR ? Promise.resolve({ status: 200, body: PR }) : api('api/v4/priorities')]);
     if (a.status === 401 || b.status === 401) return boot();
     A = a.status === 200 ? a.body : null; V3 = b.status === 200 ? b.body : null; if (c.status === 200) DATA = c.body;
+    SL = d.status === 200 ? d.body : null; PR = e.status === 200 ? e.body : null; GX = {};
     if (!A) { $('#main').prepend(el('p', { class: 'note warn' }, 'No se pudo cargar el análisis. Intenta de nuevo en unos minutos.')); return; }
     fillSelects(); render();
   }
@@ -156,12 +165,21 @@
     return [...m.entries()].sort().map(([k, v]) => ({ label: g === 'month' ? MES[Number(k.slice(5, 7)) - 1] + ' ' + k.slice(2, 4) : fds(k), a: v[0], b: v[1], c: v[2] }));
   }
 
+  // ---------- frescura por fuente
+  function fresh() {
+    const F = A.freshness; if (!F) return el('span', null, `Datos actualizados hasta ${tz(A.status && A.status.data_until)}`);
+    const k = F.kommo || {};
+    const kt = k.last_ok ? `Kommo ${tz(k.last_ok)} (${k.automatic ? 'automático' : 'carga manual'})` : 'Kommo sin sincronizar';
+    return el('span', null, `Datos actualizados hasta: corte ${tz(F.cut_at)} · actividad ${tz(F.b1_events_until)} · `, k.stale ? el('span', { class: 'badge', title: 'Categoría, tienda, tipo de compra, razones de pérdida y fechas de visita no están al día' }, kt + ' · vencido') : kt);
+  }
+  const kStale = () => !!(A && A.freshness && A.freshness.kommo && A.freshness.kommo.stale);
+
   // ---------- render
   function render() {
     if (!A) return;
-    $('#period').replaceChildren(...[el('b', null, periodTxt()), ` · hora de Panamá · ${A.status ? 'datos B1 hasta ' + tz(A.status.data_until) : ''} · Kommo al ${tz(A.meta.kommo_extracted_at)} `,
+    $('#period').replaceChildren(...[el('b', null, periodTxt()), ' · hora de Panamá · ', fresh(),
       A.partial ? el('span', { class: 'badge' }, `Sin datos antes del ${fd(A.coverage_from)}: el periodo se muestra parcial`) : null].filter(Boolean));
-    $('#foot').textContent = `Fuente: B1 (laura_ops, solo lectura) para KPI, gestión humana, etapas y ventas; Kommo API v4 (solo lectura) para categoría, tienda y tipo de compra. Corte B1: ${tz(V3 && V3.status && V3.status.last_ok)}.`;
+    $('#foot').textContent = `Fuentes (solo lectura): sistema oficial de indicadores comerciales para KPI, gestión humana, etapas y ventas; Kommo para categoría, tienda, tipo de compra, producto vendido, razones de pérdida y fechas de visita. Último corte: ${tz(V3 && V3.status && V3.status.last_ok)}.`;
     if (A.no_coverage) { document.querySelectorAll('.tab').forEach((s) => s.replaceChildren(el('div', { class: 'empty' }, `No existen datos suficientes para este periodo: la cobertura comienza el ${fd(A.coverage_from)}.`))); return; }
     ({ resumen, ventas, leads, equipo, gestion, config })[TAB]();
   }
@@ -171,12 +189,12 @@
     const r1 = el('div', { class: 'grid g4' },
       card('Leads recibidos', nf(T.leads), `${nf(T.reassigned)} cambiaron de responsable`, delta(T.leads, P && P.leads), 'Leads únicos (ID de Kommo) creados en el periodo.'),
       card('Con gestión humana verificable', nf(T.managed), `${pc(T.coverage)} de los leads recibidos`, delta(T.coverage_in, P && P.coverage_in, true), 'Al menos un mensaje enviado por un asesor. No cuentan Laura, SalesBot ni tareas automáticas. La comparación mide ambos periodos a su fecha de cierre.'),
-      card('Ventas confirmadas', X ? nf(X.sales_verified) : '—', X ? `${nf(X.sales_pending)} pendientes de conciliación · B1 cuenta ${nf(X.sales_b1)}` : 'Sin datos de ventas', null, 'Primera entrada a Venta ganada en el periodo, registrada por el responsable actual.'),
+      salesCard(),
       card('Conversión de la cohorte', pc(T.conversion, 2), `${nf(T.won)} de ${nf(T.leads)} leads del periodo ya tienen venta`, delta(T.conversion_in, P && P.conversion_in, true), 'Ventas de los leads captados en el periodo ÷ leads captados. Los leads recientes aún pueden cerrar: no se mezclan ventas de leads antiguos. La comparación mide ambos periodos a su fecha de cierre.'));
-    const goal = X && X.sales_goal, pg = goal ? ratio(X.sales_verified, goal) : null;
+    const goal = X && X.sales_goal, sv = SL ? SL.consolidated : null, pg = goal && sv != null ? ratio(sv, goal) : null;
     const pend7 = V3 && V3.portfolio ? V3.portfolio.reduce((s, r) => s + (r.pending_7d || 0), 0) : null;
     const r2 = el('div', { class: 'grid g4 mt' },
-      card('Avance frente a meta de ventas', pg == null ? '—' : pc(pg, 0), goal ? `${nf(X.sales_verified)} de ${nf(goal, 1)} ventas esperadas al corte (meta: 45 al mes por asesor)` : '', goal ? el('div', { class: 'bar2' }, el('i', { style: `width:${Math.min(100, pg || 0)}%` })) : null, 'Ritmo esperado = meta mensual prorrateada por días laborables transcurridos.'),
+      card('Avance frente al ritmo esperado', pg == null ? '—' : pc(pg, 0), goal ? `${nf(sv)} ventas confirmadas de ${nf(goal, 1)} esperadas al corte (objetivo mensual: 45 por asesor)` : '', goal ? el('div', { class: 'bar2' }, el('i', { style: `width:${Math.min(100, pg || 0)}%` })) : null, 'Ritmo esperado = meta mensual prorrateada por días laborables transcurridos.'),
       card('Oportunidades que avanzaron', nf(T.advanced), `${pc(ratio(T.advanced, T.leads))} de los leads entró a Negociación, Visita o Compra en proceso`, delta(T.advanced, P && P.advanced), 'Etapas que B1 cuenta como KPI. Una visita programada no equivale a una visita realizada.'),
       card('Solicitudes que requieren atención', nf(pend7), 'El cliente escribió en los últimos 7 días y no hay respuesta humana posterior', null, 'Fotografía al último corte: no cambia con el filtro de fechas.', true),
       card('Tendencia de captación', P ? (T.leads >= P.leads ? '▲' : '▼') + ' ' + pc(Math.abs(ratio(T.leads - P.leads, P.leads)), 1) : '—', P ? `frente a ${fd(A.previous.from)} – ${fd(A.previous.to)}` : 'Sin periodo comparable con cobertura', null, 'Comparación con el periodo anterior de igual duración.'));
@@ -189,40 +207,126 @@
   }
 
   function priorities() {
-    const out = [], T = A.totals, team = (A.team || []).filter((t) => t.leads > 0 && t.advisor_id in nameMap());
-    const covTeam = T.coverage;
-    const low = team.filter((t) => t.leads >= Math.max(40, 0.1 * T.leads) && t.coverage != null && t.coverage <= covTeam - 15).sort((a, b) => a.coverage - b.coverage)[0];
-    if (low) out.push([`${low.advisor}: alto volumen y baja cobertura humana`, `Recibió ${nf(low.leads)} leads en el periodo; ${nf(low.managed)} (${pc(low.coverage)}) tienen gestión humana, frente a ${pc(covTeam)} del equipo. Revisar carga asignada y seguimiento.`, ['Leads sin gestión humana · ' + low.advisor, 'open_no_human', low.advisor_id]]);
-    const volNoSale = team.filter((t) => t.leads >= Math.max(100, 0.12 * T.leads) && t.won <= 1).sort((a, b) => b.leads - a.leads)[0];
-    if (volNoSale && volNoSale !== low) out.push([`${volNoSale.advisor}: muchos leads, pocos cierres`, `${nf(volNoSale.leads)} leads recibidos, ${nf(volNoSale.managed)} gestionados, ${nf(volNoSale.advanced)} con avance y ${nf(volNoSale.won)} con venta. Categoría principal: ${(volNoSale.top_cats[0] || ['sin dato'])[0]}. No significa ${nf(volNoSale.leads)} ventas perdidas: revisar atención, avance y atribución.`, ['Oportunidades activas con avance · ' + volNoSale.advisor, 'open_advanced', volNoSale.advisor_id]]);
-    const vis = (A.stage_reach.find((s) => s[0] === SC().visit) || [])[3];
-    if (vis >= 5) out.push(['Visitas programadas sin resultado registrado', `${nf(vis)} leads del periodo entraron a Visita programada. Revisa cuáles siguen abiertos sin fecha de visita registrada: una visita programada no prueba que se realizó.`, ['Visitas programadas sin resultado', 'visit_no_result', null]]);
-    const cats = A.demand.cat.filter((c) => c.name && c.leads >= 50), advRate = ratio(T.advanced, T.leads);
-    const cl = cats.filter((c) => ratio(c.advanced, c.leads) < advRate / 2).sort((a, b) => b.leads - a.leads)[0];
-    if (cl) out.push([`${cl.name}: demanda elevada y baja progresión`, `${nf(cl.leads)} solicitudes (${pc(ratio(cl.leads, T.leads))} del total); ${nf(cl.managed)} con gestión humana y ${nf(cl.advanced)} con avance comercial (${pc(ratio(cl.advanced, cl.leads))} frente a ${pc(advRate)} general).`, null, () => { setF('cat', cl.key); show('leads'); }]);
-    const lq = A.typification.lost;
-    if (lq.without_reason >= 3) { const w = lq.by_mover.filter((m) => m[3] > 0).map((m) => `${m[0]} (${m[3]})`).join(', '); out.push(['Ventas perdidas sin razón de pérdida', `${nf(lq.without_reason)} de ${nf(lq.total)} leads perdidos no tienen «Razón de pérdida». Movidos a Perdido por: ${w}.`, ['Perdidos sin razón de pérdida', 'lost_no_reason', null]]); }
-    const box = panel('Prioridades comerciales', el('span', { class: 's', style: 'font-size:12px;color:var(--mut)' }, 'Solo se muestran hallazgos con datos suficientes'),
-      out.length ? el('div', { class: 'prio' }, ...out.slice(0, 5).map(([t, p, lk, fn], i) => el('div', { class: 'pr' }, el('div', { class: 'n' }, i + 1), el('div', null, el('b', null, t), el('p', null, p)), lk ? verOp(lk[0], lk[1], lk[2]) : fn ? el('button', { class: 'link act', onclick: fn }, 'Analizar categoría →') : null)))
-        : el('div', { class: 'empty' }, 'No hay hallazgos con datos suficientes para este periodo y filtros.'));
+    const P = PR, mes = S.preset === 'mes';
+    if (!P) return el('div', { class: 'mt' }, panel('Prioridades comerciales', null, el('div', { class: 'empty' }, 'Las prioridades se calculan en cada corte; aún no hay una evaluación disponible.')));
+    const row = (x, i) => el('div', { class: 'pr' }, el('div', { class: 'n' }, i + 1),
+      el('div', null, el('b', null, x.name + (x.entity ? ' · ' + x.entity : '')), el('p', null, prText(x)),
+        el('p', { style: 'font-size:11.5px;margin-top:4px' }, `Regla ${x.rule_id} v${x.version} · evaluada ${tz(x.evaluated_at)} · fuente: ${x.source} · se resuelve cuando: ${x.resolution.toLowerCase()}`)),
+      el('button', { class: 'link act', onclick: () => openIds(`${x.name}${x.entity ? ' · ' + x.entity : ''}`, x.lead_ids, x) }, `Ver ${nf(x.count)} oportunidades →`));
+    const box = panel('Prioridades comerciales del mes', el('span', { class: 's', style: 'font-size:12px;color:var(--mut)' }, `Evaluadas en el corte ${tz(P.evaluated_at)} · umbrales propuestos, por validar`),
+      !mes ? el('p', { class: 'note' }, 'Las prioridades se evalúan sobre el mes en curso hasta el último corte; no cambian con el periodo seleccionado.') : null,
+      P.active.length ? el('div', { class: 'prio' }, ...P.active.map(row)) : el('div', { class: 'empty' }, 'Ninguna regla se activa con los datos vigentes.'),
+      P.stale.length ? el('p', { class: 'note warn' }, 'No se muestran como vigentes por falta de datos actualizados de Kommo: ' + P.stale.map((x) => `${x.name}${x.entity ? ' (' + x.entity + ')' : ''}`).join(' · ') + '.') : null,
+      P.resolved_since_previous.length ? el('p', { class: 'note' }, 'Resueltas desde el corte anterior: ' + P.resolved_since_previous.map((x) => x.name + (x.entity ? ' · ' + x.entity : '')).join(' · ')) : null);
     box.classList.add('mt'); return box;
   }
+  function prText(x) {
+    const m = x.metric || {};
+    return { P01: () => `${nf(m.leads)} leads en el mes; cobertura humana ${pc(m.coverage)} frente a ${pc(m.team_coverage)} del equipo. ${nf(x.count)} siguen sin gestión humana.`,
+      P02: () => `${nf(m.leads)} leads en el mes y ${nf(m.sales_month)} venta(s) confirmada(s). ${nf(x.count)} oportunidades activas con avance comercial.`,
+      P03: () => `${nf(m.overdue_visits)} visitas siguen programadas con la fecha vencida y sin resultado documentado.`,
+      P04: () => `${nf(m.leads)} solicitudes y ${nf(m.advanced)} con avance comercial; la tasa general es ${pc(m.overall_rate)}.`,
+      P05: () => `${nf(m.lost_without_reason)} leads perdidos no tienen «Razón de pérdida».` }[x.rule_id]();
+  }
+  function openIds(title, ids, x) {
+    const per = 50; let pg = 1;
+    const draw = () => openDrawer(title, el('div', null, el('p', { class: 'lead' }, `${nf(ids.length)} oportunidades exactas de la regla ${x.rule_id} (v${x.version}), evaluada en el corte ${tz(x.evaluated_at)}. Condición: ${x.condition}.`),
+      el('p', { class: 'note' }, 'Acción sugerida: ' + x.action),
+      el('div', { class: 'ids' }, ...ids.slice((pg - 1) * per, pg * per).map((id) => linkK(id, KURL(id)))), pager(pg, Math.max(1, Math.ceil(ids.length / per)), (n) => { pg = n; draw(); })));
+    draw();
+  }
+  const KURL = (id) => (SL && SL.records && SL.records[0] ? SL.records[0].kommo_url.replace(/\d+$/, '') : (ME && ME.kommo_base) || '') + id;
+  const pager = (pg, pages, go) => pages <= 1 ? null : el('div', { class: 'pager' }, el('button', { class: 'ghost', disabled: pg <= 1, onclick: () => go(pg - 1) }, '← Anterior'), el('span', null, `Página ${pg} de ${pages}`), el('button', { class: 'ghost', disabled: pg >= pages, onclick: () => go(pg + 1) }, 'Siguiente →'));
+
+  // ---------- ventas confirmadas: tarjeta = detalle
+  function salesCard() {
+    if (!SL) return card('Ventas confirmadas', '—', 'Sin datos de ventas conciliadas', null, '');
+    return card('Ventas confirmadas', nf(SL.consolidated), `${nf(SL.ventas_tiendas)} Ventas Tiendas · ${nf(SL.iphone_cpo)} iPhone CPO · conteo oficial vigente: ${nf(SL.official_b1)}`,
+      el('button', { class: 'link act', onclick: () => openSales() }, `Ver las ${nf(SL.consolidated)} ventas →`),
+      'Una venta por lead, atribuida al responsable actual. Las re-entradas y las ventas reabiertas no suman. El conteo oficial vigente se conserva sin cambios.');
+  }
+  async function openSales(pipe, page) {
+    const label = pipe === 'vt' ? 'Ventas Tiendas' : pipe === 'cpo' ? 'iPhone CPO' : 'Ventas confirmadas';
+    openDrawer(label, el('div', { class: 'skel' }));
+    const r = await api('api/v4/sales?' + qs({ pipe: pipe || 'all', page: page || 1, size: 25, sort: SSORT[0], dir: SSORT[1] }));
+    if (r.status !== 200) return openDrawer(label, el('div', { class: 'empty' }, 'No se pudo cargar el detalle.'));
+    const X = r.body;
+    const th = (k, n, cls) => el('th', { class: 's ' + (cls || ''), 'aria-sort': SSORT[0] === k ? (SSORT[1] === 'asc' ? 'ascending' : 'descending') : null, onclick: () => { SSORT = [k, SSORT[0] === k && SSORT[1] === 'desc' ? 'asc' : 'desc']; openSales(pipe, 1); } }, n + (SSORT[0] === k ? (SSORT[1] === 'asc' ? ' ▲' : ' ▼') : ''));
+    const top = (list, n) => list.slice(0, n).map(([k, v]) => `${k} (${v})`).join(' · ') || '—';
+    const credit = (X.by_tipo.find((t) => /cr[eé]dito/i.test(t[0])) || [0, 0])[1], cash = (X.by_tipo.find((t) => /contado/i.test(t[0])) || [0, 0])[1];
+    openDrawer(label, el('div', null,
+      el('p', { class: 'lead' }, `${nf(X.total)} ventas en ${periodTxt()} con los filtros activos (corte ${tz(X.as_of)}). Lista completa, ${nf(X.pages)} página(s).`),
+      el('div', { class: 'kv' }, el('div', null, el('b', null, nf(X.ventas_tiendas)), el('span', null, 'Ventas Tiendas')), el('div', null, el('b', null, nf(X.iphone_cpo)), el('span', null, 'iPhone CPO')),
+        el('div', null, el('b', null, X.median_cycle_days == null ? '—' : nf(X.median_cycle_days, 1) + ' d'), el('span', null, 'Mediana de creación a cierre')),
+        el('div', null, el('b', null, `${nf(credit)} / ${nf(cash)}`), el('span', null, 'Crédito / contado'))),
+      el('p', { class: 'note' }, `Por asesor: ${top(X.by_advisor, 8)}. Producto vendido: ${top(X.by_product, 6)}. Tienda: ${top(X.by_store, 5)}.`),
+      kStale() ? el('p', { class: 'note warn' }, 'Producto, categoría, tienda y tipo de compra provienen de Kommo y no están al día: ' + (A.freshness.kommo.last_ok ? 'actualizados hasta ' + tz(A.freshness.kommo.last_ok) : 'sin sincronizar') + '.') : null,
+      X.records.length ? el('div', { class: 'tw' }, el('table', { class: 'tbl' }, el('thead', null, el('tr', null, el('th', null, 'Lead'), th('date', 'Cierre'), th('advisor', 'Asesor'), th('product', 'Producto vendido'), th('category', 'Categoría solicitada', 'hide-m'), th('store', 'Tienda', 'hide-m'), el('th', { class: 'hide-m' }, 'Tipo'), th('cycle', 'Ciclo', 'n'))),
+        el('tbody', null, ...X.records.map((x) => el('tr', null, el('td', null, linkK(x.lead_id, x.kommo_url), x.pipe_name === 'iPhone CPO' ? el('div', { class: 'sub' }, 'iPhone CPO') : null),
+          el('td', null, fd(x.date)), el('td', null, x.advisor, x.closer_id && x.closer !== x.advisor ? el('div', { class: 'sub' }, 'registrada por ' + x.closer) : null),
+          el('td', null, x.product || el('i', { class: 'sub' }, 'Producto no registrado'), x.brand ? el('div', { class: 'sub' }, x.brand) : null),
+          el('td', { class: 'hide-m' }, x.category || '—'), el('td', { class: 'hide-m' }, x.store || '—'), el('td', { class: 'hide-m' }, x.tipo || '—'), el('td', { class: 'n' }, x.cycle_days == null ? '—' : nf(x.cycle_days, 0) + ' d')))))) : el('div', { class: 'empty' }, 'No hay ventas confirmadas con esos filtros.'),
+      pager(X.page, X.pages, (n) => openSales(pipe, n)),
+      ME && ME.role === 'admin' && X.review_count ? el('button', { class: 'ghost mt', onclick: () => openReview() }, `Registros de venta por revisar (${nf(X.review_count)}) →`) : null));
+  }
+  async function openReview() {
+    openDrawer('Registros de venta por revisar', el('div', { class: 'skel' }));
+    const r = await api('api/v4/sales/review?' + qs());
+    if (r.status !== 200) return openDrawer('Registros de venta por revisar', el('div', { class: 'empty' }, r.status === 403 ? 'Disponible solo para administración.' : 'No se pudo cargar.'));
+    const X = r.body;
+    openDrawer('Registros de venta por revisar', el('div', null,
+      el('p', { class: 'lead' }, `${nf(X.total)} registros en ${periodTxt()}: ${nf(X.excluded)} no se cuentan (re-entradas, reabiertas, eliminadas) y ${nf(X.counted_with_notes)} sí se cuentan con una observación. La lista se genera en cada corte.`),
+      X.items.length ? el('div', { class: 'tw' }, el('table', { class: 'tbl' }, el('thead', null, el('tr', null, el('th', null, 'Lead'), el('th', null, 'Fecha'), el('th', null, 'Asesor actual'), el('th', null, '¿Cuenta?'), el('th', null, 'Motivo'))),
+        el('tbody', null, ...X.items.map((x) => el('tr', null, el('td', null, linkK(x.lead_id, x.kommo_url)), el('td', null, fd(x.date)), el('td', null, x.advisor, el('div', { class: 'sub' }, x.pipe_name)),
+          el('td', null, x.counted ? el('span', { class: 'pill ok' }, 'Sí') : el('span', { class: 'pill nd' }, 'No')), el('td', null, ...x.reasons.map((m) => el('div', { style: 'font-size:12.5px' }, m)))))))) : el('div', { class: 'empty' }, 'Sin registros por revisar en el periodo.')));
+  }
+
+  // ---------- visitas e incidencias (bajo demanda)
+  async function gx(key, path) { if (!GX[key]) { const r = await api(path); GX[key] = r.status === 200 ? r.body : { error: r.status }; } return GX[key]; }
+  async function openVisits(state, label, page) {
+    openDrawer(label, el('div', { class: 'skel' }));
+    const r = await api('api/v4/visits?' + qs({ state, page: page || 1, size: 25 }));
+    if (r.status !== 200) return openDrawer(label, el('div', { class: 'empty' }, 'No se pudo cargar.'));
+    const X = r.body;
+    openDrawer(label, el('div', null, el('p', { class: 'lead' }, `${nf(X.total)} visitas · ${X.definitions[state] || ''}`),
+      el('div', { class: 'tw' }, el('table', { class: 'tbl' }, el('thead', null, el('tr', null, el('th', null, 'Lead'), el('th', null, 'Programada'), el('th', null, 'Asesor'), el('th', null, 'Fecha de visita'), el('th', null, 'Evidencia / etapa actual'))),
+        el('tbody', null, ...X.records.map((v) => el('tr', null, el('td', null, linkK(v.lead_id, v.kommo_url)), el('td', null, fd(v.entered)), el('td', null, v.advisor),
+          el('td', null, v.visit_date ? fd(v.visit_date) : '—', v.days_overdue ? el('div', { class: 'sub', style: 'color:var(--bad)' }, `vencida hace ${nf(v.days_overdue)} días`) : null), el('td', null, v.evidence || v.stage_now)))))),
+      pager(X.page, X.pages, (n) => openVisits(state, label, n))));
+  }
+  async function openIncidents(state, label, page) {
+    openDrawer(label, el('div', { class: 'skel' }));
+    const r = await api('api/v4/incidents?' + qs({ state, page: page || 1, size: 25 }));
+    if (r.status !== 200) return openDrawer(label, el('div', { class: 'empty' }, 'No se pudo cargar.'));
+    const X = r.body;
+    openDrawer(label, el('div', null, el('p', { class: 'lead' }, `${nf(X.total)} solicitudes. Una solicitud sigue abierta hasta que un asesor responde (o el lead se elimina), aunque ya no aparezca en la detección de los últimos 7 días.`),
+      el('div', { class: 'tw' }, el('table', { class: 'tbl' }, el('thead', null, el('tr', null, el('th', null, 'Lead'), el('th', null, 'Pendiente desde'), el('th', null, 'Asesor'), el('th', { class: 'n' }, 'Horas'), el('th', null, 'Estado e historial'))),
+        el('tbody', null, ...X.records.map((i) => el('tr', null, el('td', null, linkK(i.lead_id, i.kommo_url)), el('td', null, tz(i.first_pending)), el('td', null, i.advisor || 'Sin asesor identificado'), el('td', { class: 'n' }, nf(i.hours_open, 0)),
+          el('td', null, i.state === 'abierta' ? el('span', { class: 'pill bad' }, i.in_window ? 'Abierta' : 'Abierta · fuera de la ventana de detección') : el('span', { class: 'pill ok' }, 'Resuelta ' + tz(i.resolved_at)),
+            el('div', { class: 'sub' }, i.resolution || i.history.map((h) => `${tz(h[0])}: ${h[1]}`).join(' → ')))))))),
+      pager(X.page, X.pages, (n) => openIncidents(state, label, n))));
+  }
+
   const SC = () => A.stage_codes;
   const nameMap = () => Object.fromEntries((V3 && V3.roster || []).map((r) => [r.advisor_id, r.advisor]));
 
   function ventas() {
     const X = V3 && V3.totals, T = A.totals;
-    const fltNote = ['cat', 'ch', 'store', 'tipo'].some((k) => S[k] !== '') ? el('p', { class: 'note warn' }, 'Las ventas confirmadas, metas y KPI provienen de B1 y no se filtran por categoría, canal, tienda ni tipo; los bloques de cohorte sí aplican esos filtros.') : null;
+    const fltNote = S.ch !== '' ? el('p', { class: 'note warn' }, 'Las ventas confirmadas no se filtran por canal; sí por asesor, categoría, tienda y tipo de compra. El conteo oficial vigente y las metas no admiten filtros de Kommo.') : null;
+    const sales = SL || {}, vt = sales.ventas_tiendas, cp = sales.iphone_cpo;
     const cards = el('div', { class: 'grid g4' },
-      card('Ventas confirmadas', X ? nf(X.sales_verified) : '—', X ? `Meta al corte: ${nf(X.sales_goal, 1)} · mensual del equipo: ${nf(X.sales_goal_monthly)}` : '', null, 'Actividad del periodo (fecha de la venta).'),
-      card('Pendientes de conciliación', X ? nf(X.sales_pending) : '—', 'Re-entradas a Ganado o ventas registradas por otro usuario', null, 'No se suman a las confirmadas hasta conciliar. B1 no se modifica.'),
-      card('Conteo técnico B1', X ? nf(X.sales_b1) : '—', (V3 && V3.notes || []).join(' ') || 'Confirmadas + pendientes = B1', null, 'Referencia técnica; puede contar dos veces un lead que re-entra a Ganado.'),
-      card('Ventas de la cohorte', nf(T.won), `${pc(T.conversion, 2)} de ${nf(T.leads)} leads captados en el periodo`, delta(T.won, A.previous && A.previous.totals.won), 'Leads captados en el periodo que llegaron a Venta ganada, en cualquier fecha.'));
-    const adv = (V3 && V3.advisors || []).slice().sort((a, b) => b.sales.verified - a.sales.verified);
-    const mx = Math.max(1, ...adv.map((a) => Math.max(a.sales.verified, a.sales_goal || 0)));
-    const byAdv = panel('Ventas confirmadas por asesor frente a ritmo esperado', null, adv.length ? el('div', { class: 'tw' }, el('table', { class: 'tbl' }, el('thead', null, el('tr', null, el('th', null, 'Asesor'), el('th', { class: 'n' }, 'Confirmadas'), el('th', { class: 'n' }, 'Pendientes'), el('th', { class: 'n' }, 'Esperado al corte'), el('th', { class: 'hide-m' }, ''), el('th', null, 'Estado'))),
-      el('tbody', null, ...adv.map((a) => el('tr', null, el('td', null, a.advisor), el('td', { class: 'n' }, nf(a.sales.verified)), el('td', { class: 'n' }, nf((a.sales.pending || []).length)), el('td', { class: 'n' }, nf(a.sales_goal, 1)), el('td', { class: 'hide-m', style: 'width:30%' }, hb(a.sales.verified, mx, COL.ok, pc(a.sales.pct_goal, 0))), el('td', null, pill(a.sales.pct_goal)))))))
-      : el('div', { class: 'empty' }, 'Sin datos de ventas para el periodo.'), el('p', { class: 'note' }, 'La meta oficial es 45 ventas al mes por asesor; en periodos parciales se muestra el ritmo esperado al corte (meta prorrateada por días laborables).'));
+      salesCard(),
+      card('Ventas Tiendas', nf(vt), 'Leads únicos que entraron a Venta ganada en el periodo', SL ? el('button', { class: 'link act', onclick: () => openSales('vt') }, `Ver las ${nf(vt)} →`) : null, 'Responsable actual del lead; quien registró la venta queda como trazabilidad.'),
+      card('iPhone CPO', nf(cp), 'Ventas del embudo iPhone CPO', SL ? el('button', { class: 'link act', onclick: () => openSales('cpo') }, `Ver ${cp === 1 ? 'la venta' : 'las ' + nf(cp)} →`) : null, 'Se suman a las ventas comerciales consolidadas; el conteo oficial vigente solo incluye Ventas Tiendas.'),
+      card('Conteo oficial vigente', nf(sales.official_b1), 'Cada entrada a Venta ganada de Ventas Tiendas, por día', null, 'Fórmula oficial actual del sistema de indicadores, sin cambios. Puede contar dos veces un lead que vuelve a Ganado y no incluye iPhone CPO.'));
+    const goals = Object.fromEntries((V3 && V3.advisors || []).map((a) => [a.advisor, a]));
+    const byA = (sales.by_advisor || []).map(([n, v]) => ({ n, v, g: goals[n] ? goals[n].sales_goal : null }));
+    Object.keys(goals).forEach((n) => { if (!byA.find((x) => x.n === n)) byA.push({ n, v: 0, g: goals[n].sales_goal }); });
+    const mx = Math.max(1, ...byA.map((x) => Math.max(x.v, x.g || 0)));
+    const byAdv = panel('Ventas confirmadas por asesor frente a ritmo esperado', ME && ME.role === 'admin' && sales.review_count ? el('button', { class: 'link', onclick: () => openReview() }, `Registros de venta por revisar (${nf(sales.review_count)}) →`) : null,
+      byA.length ? el('div', { class: 'tw' }, el('table', { class: 'tbl' }, el('thead', null, el('tr', null, el('th', null, 'Asesor'), el('th', { class: 'n' }, 'Confirmadas'), el('th', { class: 'n' }, 'Esperado al corte'), el('th', { class: 'hide-m' }, ''), el('th', null, 'Estado'))),
+        el('tbody', null, ...byA.sort((a, b) => b.v - a.v).map((x) => { const pg = x.g ? ratio(x.v, x.g) : null; return el('tr', null, el('td', null, x.n), el('td', { class: 'n' }, nf(x.v)), el('td', { class: 'n' }, x.g == null ? '—' : nf(x.g, 1)), el('td', { class: 'hide-m', style: 'width:30%' }, hb(x.v, mx, COL.ok, pc(pg, 0))), el('td', null, pill(pg))); }))))
+      : el('div', { class: 'empty' }, 'Sin ventas en el periodo.'), el('p', { class: 'note' }, 'Objetivo mensual: 45 ventas por asesor; en periodos parciales se compara con el ritmo esperado al corte (objetivo prorrateado por días laborables).'));
     const ser = (V3 && V3.series) || [];
     const mon = new Map(); ser.forEach((s) => { const k = s.date.slice(0, 7); mon.set(k, (mon.get(k) || 0) + (s.sales_verified || 0)); });
     const groups = { credito: 'Crédito', contado: 'Contado', kpi: 'Avance comercial (KPI B1)', cpo: 'iPhone CPO', otro: 'Otras etapas', won: 'Resultado', lost: 'Resultado' };
@@ -236,8 +340,8 @@
     const actP = panel('Actividad del periodo (eventos con fecha dentro del periodo)', null, el('div', { class: 'kv' }, el('div', null, el('b', null, nf(A.activity.first_human)), el('span', null, 'Leads con primera gestión humana')),
       ...[SC().neg, SC().visit, SC().process, SC().won, SC().lost].map(String).map((k) => el('div', null, el('b', null, nf(act[k] || 0)), el('span', null, 'Entradas a ' + snm[k])))),
       el('p', { class: 'note' }, 'Incluye leads captados antes del periodo. Por eso no se divide entre los leads recibidos del periodo.'));
-    const trend = panel('Tendencia mensual de ventas confirmadas', null, mon.size ? el('div', { class: 'kv' }, ...[...mon.entries()].map(([k, v]) => el('div', null, el('b', null, nf(v)), el('span', null, MES[Number(k.slice(5)) - 1] + ' ' + k.slice(0, 4))))) : el('div', { class: 'empty' }, 'Sin datos'));
-    put($('#t-ventas'), el('h2', null, 'Ventas y conversión'), el('p', { class: 'lead' }, 'Resultados oficiales, metas y cómo avanzan comercialmente los leads captados.'), fltNote, cards, el('div', { class: 'mt' }), byAdv, el('div', { class: 'grid g2' }, reach, el('div', null, actP, trend)));
+    const trend = panel('Tendencia mensual (registro anterior: primera entrada registrada por el responsable)', null, mon.size ? el('div', { class: 'kv' }, ...[...mon.entries()].map(([k, v]) => el('div', null, el('b', null, nf(v)), el('span', null, MES[Number(k.slice(5)) - 1] + ' ' + k.slice(0, 4))))) : el('div', { class: 'empty' }, 'Sin datos'));
+    put($('#t-ventas'), el('h2', null, 'Ventas y conversión'), el('p', { class: 'lead' }, 'Ventas confirmadas verificables una a una, ritmo frente al objetivo y avance comercial de los leads captados.'), fltNote, cards, el('div', { class: 'mt' }), byAdv, el('div', { class: 'grid g2' }, reach, el('div', null, actP, trend)));
   }
 
   function leads() {
@@ -355,15 +459,18 @@
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeDrawer(); });
 
   // ---------- gestión y seguimiento
-  function gestion() {
-    const I = (DATA && DATA.incidents) || [], AU = (DATA && DATA.audit_cases) || [], a = A.period.from, b = A.period.to;
-    const inP = I.filter((i) => i.first_pending && i.first_pending.slice(0, 10) >= a && i.first_pending.slice(0, 10) <= b && (!S.adv || String(i.advisor_id) === S.adv));
-    const bySev = inP.reduce((m, i) => (m[i.severity] = (m[i.severity] || 0) + 1, m), {});
-    const A1 = panel('A · Incidencias detectadas en el periodo', el('span', { style: 'font-size:12px;color:var(--mut)' }, 'Obedece al filtro de fechas · fecha = primera detección'),
-      el('div', { class: 'kv' }, el('div', null, el('b', null, nf(inP.length)), el('span', null, 'Detectadas en el periodo')), ...['ALTA', 'MEDIA', 'PERDIDA', 'OTRA'].filter((k) => bySev[k]).map((k) => el('div', null, el('b', null, nf(bySev[k])), el('span', null, 'Prioridad ' + k.toLowerCase())))),
-      el('p', { class: 'note' }, 'Son alertas de la detección automática en estado «En revisión». Laura no genera incumplimientos confirmados: la confirmación requiere evidencia verificada caso por caso. Detección disponible para los últimos 15 días de conversación.'),
-      inP.length ? el('div', { class: 'tw' }, el('table', { class: 'tbl' }, el('thead', null, el('tr', null, el('th', null, 'Lead'), el('th', null, 'Detectada'), el('th', null, 'Asesor'), el('th', null, 'Etapa'), el('th', null, 'Prioridad'), el('th', null, 'Estado'))),
-        el('tbody', null, ...inP.slice(0, 40).map((i) => el('tr', null, el('td', null, linkK(i.lead_id, i.kommo_url)), el('td', null, tz(i.first_pending)), el('td', null, i.advisor || 'Sin asesor identificado'), el('td', null, i.stage || '—'), el('td', null, i.severity), el('td', null, i.review_status === 'CONFIRMADO' ? el('span', { class: 'pill bad' }, 'Confirmado') : el('span', { class: 'pill nd' }, 'En revisión'))))))) : el('div', { class: 'empty' }, 'Sin incidencias detectadas en el periodo (o fuera de la ventana de detección).'));
+  async function gestion() {
+    const a = A.period.from, b = A.period.to, AU = (DATA && DATA.audit_cases) || [];
+    put($('#t-gestion'), el('h2', null, 'Gestión y seguimiento'), el('div', { class: 'skel' }));
+    const [IN, VI] = await Promise.all([gx('in', 'api/v4/incidents?' + qs({ size: 1 })), gx('vi:' + qs(), 'api/v4/visits?' + qs({ size: 1 }))]);
+    if (TAB !== 'gestion') return;
+    const A1 = IN.error ? panel('A · Solicitudes sin respuesta', null, el('div', { class: 'empty' }, 'Historial no disponible.')) :
+      panel('A · Solicitudes sin respuesta (con historial)', el('span', { class: 'badge' }, `Estado al corte ${tz(IN.updated_at)}`),
+        el('div', { class: 'kv' },
+          el('div', null, el('b', null, nf(IN.open)), el('span', null, 'Abiertas'), el('button', { class: 'link', onclick: () => openIncidents('abierta', 'Solicitudes abiertas') }, 'Ver →')),
+          el('div', null, el('b', null, nf(IN.open_outside_window)), el('span', null, 'Abiertas con más de 7 días (siguen abiertas)')),
+          el('div', null, el('b', null, nf(IN.resolved)), el('span', null, 'Resueltas con evidencia'), el('button', { class: 'link', onclick: () => openIncidents('resuelta', 'Solicitudes resueltas') }, 'Ver →'))),
+        el('p', { class: 'note' }, 'Se abre cuando el cliente escribe y pasan 24 h sin mensaje de un asesor (en etapas atendidas por asesores). Se resuelve solo con un mensaje de un asesor posterior, o si el lead se elimina. Las respuestas de Laura o de automatizaciones no la resuelven. Ya no desaparece al salir de la ventana de 7 días.'));
     const pf = (V3 && V3.portfolio) || [];
     const B1 = panel('B · Pendientes al último corte', el('span', { class: 'badge' }, `Estado actual · corte ${tz(V3 && V3.status && V3.status.last_ok)}`),
       el('p', { class: 'note warn', style: 'margin:0 0 10px' }, 'Fotografía del momento actual. No corresponde a las fechas filtradas: si eliges un periodo histórico, estos números siguen siendo los de hoy.'),
@@ -380,11 +487,14 @@
       el('p', { class: 'note', style: 'margin:0 0 10px' }, `Siempre visibles, sin inflar los indicadores del periodo. Usando la ${AUDDIM === 'audit' ? 'fecha de auditoría' : 'fecha del evento'}: ${nf(nIn)} de ${nf(AU.length)} caen en el periodo seleccionado. La fecha de auditoría no es la fecha en que ocurrió la incidencia.`),
       AU.length ? el('div', { class: 'tw' }, el('table', { class: 'tbl' }, el('thead', null, el('tr', null, el('th', null, 'Lead'), el('th', null, 'Clasificación'), el('th', null, 'Asesor al evento'), el('th', null, 'Responsable actual'), el('th', null, 'Fecha del evento'), el('th', null, 'Fecha de auditoría'), el('th', null, 'Estado verificado más reciente'), el('th', null, '¿En el periodo?'))),
         el('tbody', null, ...AU.map((c) => { const [ed, en] = evDate(c), [sc, st] = state(c), ip = inper(c); return el('tr', null, el('td', null, linkK(c.lead_id, c.kommo_url)), el('td', null, c.classification), el('td', null, c.advisor_at_event || el('span', { style: 'color:var(--mut)' }, 'pendiente de verificar')), el('td', null, c.advisor || '—', c.advisor_at_event && c.advisor && c.advisor !== c.advisor_at_event ? el('span', { class: 'pill mid', style: 'margin-left:6px' }, 'cambió') : null), el('td', null, ed ? fd(ed) : '—', el('div', { style: 'font-size:11.5px;color:var(--mut)' }, en)), el('td', null, fd(c.audit_date)), el('td', null, el('span', { class: 'pill ' + sc }, st)), el('td', null, ip == null ? '—' : ip ? 'Sí' : 'No')); })))) : el('div', { class: 'empty' }, 'Sin casos confirmados.'));
-    const vis = (A.stage_reach.find((s) => s[0] === SC().visit) || [])[3] || 0;
-    const D1 = panel('Tareas y visitas', null, el('div', { class: 'kv' }, el('div', null, el('b', null, nf(vis)), el('span', null, 'Leads del periodo que entraron a Visita programada'))),
-      el('button', { class: 'link', onclick: () => openLeads('Visitas programadas sin resultado documentado', 'visit_no_result', null) }, 'Ver visitas abiertas sin fecha de visita registrada →'),
-      el('p', { class: 'note' }, 'Una visita programada no equivale a una visita realizada. Las tareas de Kommo (abiertas, vencidas, completadas, creadas por automatización o por asesores) se integrarán en modo lectura en la fase P2, tras validar eventos, responsables y cobertura; hasta entonces no se publican como métricas oficiales.'));
-    put($('#t-gestion'), el('h2', null, 'Gestión y seguimiento'), el('p', { class: 'lead' }, 'Qué se detectó en el periodo, qué está pendiente hoy y qué casos se confirmaron con evidencia.'), A1, B1, C1, D1);
+    const order = ['pendiente', 'vencida', 'sin_fecha', 'realizada', 'movida', 'perdida', 'sin_dato'];
+    const D1 = VI.error ? panel('Visitas', null, el('div', { class: 'empty' }, 'Sin datos de visitas.')) :
+      panel('Visitas programadas en el periodo', el('span', { class: 's', style: 'font-size:12px;color:var(--mut)' }, `${nf(VI.programmed)} programadas`),
+        VI.kommo_stale ? el('p', { class: 'note warn', style: 'margin:0 0 10px' }, 'Las fechas de visita vienen de Kommo y no están al día: pendientes y vencidas pueden cambiar con la próxima sincronización.') : null,
+        el('div', { class: 'kv' }, ...order.filter((k) => VI.states[k] && (VI.states[k].count || ['pendiente', 'vencida', 'realizada'].includes(k))).map((k) => el('div', null, el('b', null, nf(VI.states[k].count)), el('span', null, VI.states[k].label),
+          VI.states[k].count ? el('button', { class: 'link', onclick: () => openVisits(k, VI.states[k].label) }, 'Ver →') : null))),
+        el('p', { class: 'note' }, 'Una visita solo cuenta como realizada si hay evidencia (venta registrada después de programarla). Pasar a otra etapa no prueba que la visita ocurrió.'));
+    put($('#t-gestion'), el('h2', null, 'Gestión y seguimiento'), el('p', { class: 'lead' }, 'Solicitudes sin respuesta con su historial, pendientes de hoy, visitas y casos confirmados con evidencia.'), A1, D1, B1, C1);
   }
 
   // ---------- configuración → metas (solo administrador)

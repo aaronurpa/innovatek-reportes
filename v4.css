@@ -89,3 +89,10 @@ main{max-width:1280px;margin:0 auto;padding:18px 20px 40px}
   .pr{grid-template-columns:auto 1fr}.pr .act{grid-column:2}
   #perPop{min-width:230px}
 }
+.sub{font-size:11.5px;color:var(--mut);margin-top:2px}
+.ids{display:flex;flex-wrap:wrap;gap:6px 14px;margin:10px 0}
+.pager{display:flex;gap:10px;align-items:center;justify-content:center;margin:12px 0;font-size:13px;color:var(--mut)}
+.pager button[disabled]{opacity:.45;cursor:default}
+.kv .link{display:block;margin-top:4px;font-size:12.5px}
+.card .act{align-self:flex-start;margin-top:2px}
+.mt{margin-top:16px}
